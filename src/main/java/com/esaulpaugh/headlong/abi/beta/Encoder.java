@@ -19,18 +19,25 @@ public class Encoder {
 
         System.out.println("requiredCanonicalization = " + function.requiredCanonicalization());
 
-        final TupleType paramTypes = function.paramTypes;
-        final Type[] types = paramTypes.types;
+        final TupleType tupleType = function.paramTypes;
+        final Tuple tuple = new Tuple(arguments);
+        final Type[] types = tupleType.types;
         final int expectedNumParams = types.length;
 
         if(arguments.length != expectedNumParams) {
             throw new IllegalArgumentException("arguments.length <> types.size(): " + arguments.length + " != " + types.length);
         }
 
-        TupleType.checkTypes(types, arguments);
+//        TupleType.checkTypes(types, arguments);
+
+        tupleType.validate(tuple);
 
         int[] headLengths = new int[types.length];
-        int encodingByteLen = TupleType.getLengthInfo(types, arguments, headLengths);
+        TupleType.getLengthInfo(types, arguments, headLengths);
+
+        int encodingByteLen = tupleType.getDataByteLen(tuple);
+
+//        encodingByteLen += 64; // TODO REMOVE
 
         final int allocation = FUNCTION_ID_LEN + encodingByteLen;
 
@@ -38,17 +45,39 @@ public class Encoder {
         ByteBuffer outBuffer = ByteBuffer.wrap(new byte[allocation]); // ByteOrder.BIG_ENDIAN by default
         outBuffer.put(function.selector);
 
-        Encoder.encodeTuple(paramTypes, arguments, headLengths, outBuffer);
+        Encoder.encodeTuple(tupleType, arguments, headLengths, outBuffer);
 
         return outBuffer;
     }
 
     private static void encodeTuple(TupleType tupleType, Object[] values, int[] headLengths, ByteBuffer outBuffer) {
-        List<Type> typeList = new LinkedList<>(Arrays.asList(tupleType.types));
-        List<Object> valuesList = new LinkedList<>(Arrays.asList(values));
 
-        encodeHeadsForTuple(typeList, valuesList, headLengths, outBuffer);
-        encodeTailsForTuple(typeList, valuesList, outBuffer);
+        int sum = 0;
+        for (int i : headLengths) {
+            sum += i;
+        }
+
+        int mark;
+        Type[] types = tupleType.types;
+        final int len = values.length;
+        for(int i = 0; i < len; i++) {
+            Type type = types[i];
+            Object val = values[i];
+            mark = outBuffer.position();
+            if(type.dynamic) {
+                encodeHead(type, val, outBuffer, sum, true);
+                encodeTail(type, val, outBuffer);
+            } else {
+                encodeHead(type, val, outBuffer, sum, false);
+            }
+            sum += outBuffer.position() - mark;
+            System.out.println("sum = " + sum + " (" + String.format("%040x", BigInteger.valueOf(sum)) +")");
+        }
+
+//        List<Type> typeList = new LinkedList<>(Arrays.asList(tupleType.types));
+//        List<Object> valuesList = new LinkedList<>(Arrays.asList(values));
+//        encodeHeadsForTuple(typeList, valuesList, headLengths, outBuffer);
+//        encodeTailsForTuple(typeList, valuesList, outBuffer);
     }
 
     private static void encodeHeadsForTuple(List<Type> types, List<Object> values, int[] headLengths, ByteBuffer outBuffer) {
@@ -91,7 +120,7 @@ public class Encoder {
                 if(value instanceof BigInteger[]) {
                     insertBigIntsHead((BigInteger[]) value, dest, tailOffset, dynamic);
                 } else {
-                    insertObjectsHead(paramType, (Object[]) value, dest, tailOffset, dynamic);
+                    insertArrayHead(paramType, (Object[]) value, dest, tailOffset, dynamic);
                 }
             } else if (value instanceof byte[]) {
                 insertBytesHead((byte[]) value, dest, tailOffset, dynamic);
@@ -231,12 +260,15 @@ public class Encoder {
         }
     }
 
-    private static void insertObjectsHead(Type paramType, Object[] objects, ByteBuffer dest, int tailOffset, boolean dynamic) {
-        if(dynamic) {
-            insertInt(tailOffset, dest);
-        } else {
-            encodeTail(paramType, objects, dest);
-        }
+    private static void insertArrayHead(Type paramType, Object[] objects, ByteBuffer dest, int tailOffset, boolean dynamic) {
+//        for(Object obj : objects) {
+//            encodeHead();
+//        }
+//        if(dynamic) {
+//            insertInt(tailOffset, dest);
+//        } else {
+//            encodeTail(paramType, objects, dest);
+//        }
     }
 
     // -------------------------------------------------------------------------------------------------
